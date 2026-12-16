@@ -89,7 +89,7 @@
 
 دانلود را از وب‌سایت رسمی Ubuntu انجام دهید:
 
-- [صفحه رسمی دانلود Ubuntu Server](https://ubuntu.com/download/server)
+- [دانلود اختصاصی Ubuntu Server 24.04 LTS (Noble Numbat)](https://releases.ubuntu.com/24.04/)
 - [راهنمای رسمی نصب Ubuntu Server](https://ubuntu.com/server/docs)
 
 در صفحه دانلود، نسخه 24.04 LTS را انتخاب کنید. فایل ISO نسخه Desktop را دریافت نکنید؛ برای این راه‌اندازی، نسخه Server مناسب است.
