@@ -8,8 +8,12 @@ set -Eeuo pipefail
 
 APP_DIR="/opt/NesaarApp"
 COMPOSE_FILE="${APP_DIR}/docker-compose.yml"
+
 DOCKER_MIRROR="https://docker.arvancloud.ir"
 DNS_SERVERS=("178.22.122.100" "185.51.200.2")
+
+# Fixed Ed25519 public key used by the Nesaar license verifier.
+LICENSE_PUBLIC_KEY_B64="wyBacTUEC9GI7F6vrm7PcWXOYfz4YZyRnhbnoP5UJYU="
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -83,32 +87,6 @@ BANNER
 
 read -r -p "Type YES to continue and reset UFW firewall rules: " CONFIRM </dev/tty
 [[ "${CONFIRM}" == "YES" ]] || die "Installation cancelled by user."
-
-# -------------------------------------------------------------------
-# License public key validation
-# -------------------------------------------------------------------
-
-validate_license_public_key() {
-    local value canonical
-
-    while true; do
-        printf "Enter the license issuer's public key (Base64): " >/dev/tty
-        IFS= read -r value </dev/tty \
-            || die "Failed to read the license public key from terminal."
-
-        if [[ "$value" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
-            && canonical="$(printf '%s' "$value" | base64 --decode 2>/dev/null | base64 | tr -d '\n')" \
-            && [[ "$canonical" == "$value" ]]; then
-
-            printf '%s' "$value"
-            return 0
-        fi
-
-        warn "Invalid public key. Enter a canonical Base64-encoded 32-byte public key."
-    done
-}
-
-LICENSE_PUBLIC_KEY_B64="$(validate_license_public_key)"
 
 # -------------------------------------------------------------------
 # Database password validation
@@ -440,16 +418,16 @@ Database connection:
   Username              : pnu_user
   Public port           : Not exposed
 
+License:
+  The configured Ed25519 public key is injected into the
+  Nesaar container through LICENSE_PUBLIC_KEY_B64.
+
 Firewall:
   Public inbound TCP ports 80, 443, 8080 and 8443 are allowed.
   SSH is accepted only from this stack's private Docker subnet.
 
   Port 443 is open, but no service is published on it until
   a reverse proxy and SSL configuration are installed.
-
-License:
-  The configured public key has been passed to the Nesaar
-  container through LICENSE_PUBLIC_KEY_B64.
 
 Logs:
   cd ${APP_DIR} && docker compose logs -f
