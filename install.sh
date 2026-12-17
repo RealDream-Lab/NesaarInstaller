@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -20,13 +21,22 @@ trap 'die "خطا در خط ${LINENO}. نصب متوقف شد؛ خروجی با�
 
 [[ "${EUID}" -eq 0 ]] || die "این اسکریپت باید با root یا sudo اجرا شود."
 
-if [[ ! -r /etc/os-release ]]; then die "تشخیص سیستم‌عامل ممکن نیست."; fi
+# Ensure an interactive terminal is available.
+[[ -r /dev/tty ]] || die "ترمینال تعاملی در دسترس نیست. اسکریپت را از یک نشست ترمینال اجرا کنید."
+
+if [[ ! -r /etc/os-release ]]; then
+  die "تشخیص سیستم‌عامل ممکن نیست."
+fi
+
 . /etc/os-release
-[[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || die "این اسکریپت فقط برای Ubuntu 24.04 طراحی شده است."
+
+[[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || \
+  die "این اسکریپت فقط برای Ubuntu 24.04 طراحی شده است."
 
 if [[ -d /var/lib/docker/containers && -n "$(find /var/lib/docker/containers -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ]]; then
   die "در Docker فعلی کانتینر وجود دارد. برای جلوگیری از آسیب به نصب یا داده‌های قبلی، اسکریپت ادامه نمی‌دهد."
 fi
+
 if [[ -d "${APP_DIR}" && -n "$(find "${APP_DIR}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
   die "مسیر ${APP_DIR} از قبل وجود دارد و خالی نیست. ابتدا وضعیت آن را بررسی کنید."
 fi
@@ -51,35 +61,59 @@ cat <<'BANNER'
     پس از اعمال فایروال ممکن است نتوانید دوباره SSH بزنید.
 BANNER
 
-read -r -p "برای ادامه نصب و بازنشانی قوانین UFW عبارت YES را وارد کنید: " CONFIRM
+# Read confirmation from the actual terminal, not the curl pipe.
+read -r -p "برای ادامه نصب و بازنشانی قوانین UFW عبارت YES را وارد کنید: " CONFIRM </dev/tty
+
 [[ "${CONFIRM}" == "YES" ]] || die "نصب به درخواست کاربر لغو شد."
 
+# Read passwords directly from the terminal.
+# This works even when the script itself is piped into bash.
 validate_password() {
-  local label="$1" value
+  local label="$1"
+  local value
+
   while true; do
-    read -r -s -p "رمز عبور ${label} (حداقل ۱۲ کاراکتر؛ حروف، اعداد و . _ @ % + = : -): " value
-    printf '\n' >&2
-    [[ ${#value} -ge 12 ]] || { warn "رمز باید حداقل ۱۲ کاراکتر باشد." >&2; continue; }
-    [[ "$value" =~ ^[A-Za-z0-9._@%+=:-]+$ ]] || { warn "رمز شامل کاراکتر غیرمجاز است." >&2; continue; }
+    IFS= read -r -s -p \
+      "رمز عبور ${label} (حداقل ۱۲ کاراکتر؛ حروف، اعداد و . _ @ % + = : -): " \
+      value </dev/tty || die "دریافت رمز عبور ناموفق بود."
+
+    printf '\n' >/dev/tty
+
+    [[ ${#value} -ge 12 ]] || {
+      warn "رمز باید حداقل ۱۲ کاراکتر باشد."
+      continue
+    }
+
+    [[ "$value" =~ ^[A-Za-z0-9._@%+=:-]+$ ]] || {
+      warn "رمز شامل کاراکتر غیرمجاز است."
+      continue
+    }
+
     printf '%s' "$value"
-    return
+    return 0
   done
 }
 
 while true; do
   PNU_DB_PASSWORD="$(validate_password 'کاربر دیتابیس pnu_user')"
   PNU_DB_PASSWORD_CONFIRM="$(validate_password 'کاربر دیتابیس pnu_user (تکرار)')"
+
   [[ "$PNU_DB_PASSWORD" == "$PNU_DB_PASSWORD_CONFIRM" ]] && break
+
   warn "دو رمز یکسان نیستند؛ دوباره تلاش کنید."
 done
 
 while true; do
   MYSQL_ROOT_PASSWORD="$(validate_password 'مدیر دیتابیس MySQL root')"
   MYSQL_ROOT_PASSWORD_CONFIRM="$(validate_password 'مدیر دیتابیس MySQL root (تکرار)')"
+
   [[ "$MYSQL_ROOT_PASSWORD" == "$MYSQL_ROOT_PASSWORD_CONFIRM" ]] && break
+
   warn "دو رمز یکسان نیستند؛ دوباره تلاش کنید."
 done
-[[ "$PNU_DB_PASSWORD" != "$MYSQL_ROOT_PASSWORD" ]] || die "رمز root و pnu_user باید متفاوت باشند."
+
+[[ "$PNU_DB_PASSWORD" != "$MYSQL_ROOT_PASSWORD" ]] || \
+  die "رمز root و pnu_user باید متفاوت باشند."
 
 log "به‌روزرسانی فهرست بسته‌ها و ارتقای Ubuntu..."
 export DEBIAN_FRONTEND=noninteractive
@@ -94,11 +128,13 @@ apt-get install -y \
 
 log "تنظیم DNS سیستم..."
 mkdir -p /etc/systemd/resolved.conf.d
+
 cat > /etc/systemd/resolved.conf.d/nesaar-dns.conf <<EOF
 [Resolve]
 DNS=${DNS_SERVERS[0]} ${DNS_SERVERS[1]}
 FallbackDNS=1.1.1.1 8.8.8.8
 EOF
+
 systemctl enable --now systemd-resolved
 systemctl restart systemd-resolved
 
@@ -106,13 +142,19 @@ log "افزودن مخزن رسمی Docker CE..."
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
+
 . /etc/os-release
+
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
+
 apt-get update
-apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+apt-get install -y \
+  docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
 log "تنظیم Docker daemon و آینه دریافت ایمیج‌ها..."
 mkdir -p /etc/docker
+
 cat > /etc/docker/daemon.json <<EOF
 {
   "registry-mirrors": ["${DOCKER_MIRROR}"],
@@ -123,8 +165,10 @@ cat > /etc/docker/daemon.json <<EOF
   }
 }
 EOF
+
 systemctl enable --now docker
 systemctl restart docker
+
 docker version >/dev/null
 docker compose version >/dev/null
 
@@ -132,6 +176,7 @@ log "ساخت ساختار پوشه‌های NesaarApp..."
 install -d -m 0750 "${APP_DIR}" "${APP_DIR}/db_data" "${APP_DIR}/termix/data"
 
 log "ایجاد Docker Compose..."
+
 cat > "${COMPOSE_FILE}" <<EOF
 services:
   web:
@@ -219,6 +264,7 @@ networks:
       config:
         - subnet: 172.30.250.0/24
 EOF
+
 chmod 600 "${COMPOSE_FILE}"
 
 log "اعتبارسنجی Compose..."
@@ -230,15 +276,19 @@ systemctl enable --now ssh
 systemctl enable --now fail2ban
 
 log "تنظیم UFW؛ فقط پورت‌های 80، 443، 8080 و 8443 باز می‌مانند..."
+
 ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
+
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw allow 8080/tcp
 ufw allow 8443/tcp
-# Permit SSH only from this stack's private Docker subnet, not from the public network.
+
+# Permit SSH only from this stack's private Docker subnet.
 ufw allow from 172.30.250.0/24 to any port 22 proto tcp
+
 ufw logging low
 ufw --force enable
 
@@ -250,6 +300,7 @@ log "وضعیت سرویس‌ها:"
 docker compose ps
 
 SERVER_IP="$(hostname -I | awk '{print $1}')"
+
 cat <<EOF
 
 ============================================================
@@ -274,7 +325,7 @@ cat <<EOF
   Port داخلی    : 3306
   Database      : PnuExamsSeatNumber
   Username      : pnu_user
-  Public port    : منتشر نشده (ایمن‌تر)
+  Public port   : منتشر نشده (ایمن‌تر)
 
 فایروال UFW ورودی عمومی TCP پورت‌های 80، 443، 8080 و 8443 را مجاز می‌کند؛ SSH فقط از شبکه داخلی Docker این استک پذیرفته می‌شود.
 پورت 443 باز است اما تا زمان نصب Reverse Proxy/SSL سرویسی روی آن منتشر نشده است.
