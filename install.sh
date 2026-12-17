@@ -58,9 +58,9 @@ validate_password() {
   local label="$1" value
   while true; do
     read -r -s -p "رمز عبور ${label} (حداقل ۱۲ کاراکتر؛ حروف، اعداد و . _ @ % + = : -): " value
-    echo
-    [[ ${#value} -ge 12 ]] || { warn "رمز باید حداقل ۱۲ کاراکتر باشد."; continue; }
-    [[ "$value" =~ ^[A-Za-z0-9._@%+=:-]+$ ]] || { warn "رمز شامل کاراکتر غیرمجاز است."; continue; }
+    printf '\n' >&2
+    [[ ${#value} -ge 12 ]] || { warn "رمز باید حداقل ۱۲ کاراکتر باشد." >&2; continue; }
+    [[ "$value" =~ ^[A-Za-z0-9._@%+=:-]+$ ]] || { warn "رمز شامل کاراکتر غیرمجاز است." >&2; continue; }
     printf '%s' "$value"
     return
   done
