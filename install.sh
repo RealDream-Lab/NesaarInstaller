@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 # NesaarApp fresh Docker installation for Ubuntu 24.04 LTS
-# Installs: Nesaar, MySQL (private Docker network), phpMyAdmin, Termix
+# Installs: Nesaar Web and MySQL (private Docker network)
 # No schema.sql is mounted: Nesaar initializes its own application tables.
 
 APP_DIR="/opt/NesaarApp"
@@ -66,22 +66,17 @@ cat <<'BANNER'
 This installation includes:
 
   - Nesaar Web       : TCP/80
-  - phpMyAdmin       : TCP/8080
-  - Termix           : TCP/8443
   - MySQL            : Private Docker network only
                        Port 3306 is not publicly exposed.
 
 SECURITY NOTICE:
 
   - UFW firewall rules will be reset.
-  - Only inbound TCP ports 80, 443, 8080 and 8443
-    will be allowed publicly.
-  - SSH port 22 will be blocked from public networks
-    and allowed only from this stack's private Docker subnet.
-  - After installation, the host SSH service can be accessed
-    from Termix using host.docker.internal on port 22.
-  - If you are running this installer over SSH, you may lose
-    your remote SSH access after the firewall is enabled.
+  - Only inbound TCP ports 22, 80 and 443 will be allowed.
+  - SSH port 22 will remain publicly accessible.
+  - Fail2ban will be enabled to help protect SSH access.
+  - Port 443 will be allowed by the firewall, but no service
+    will listen on it until a reverse proxy/SSL is configured.
 
 BANNER
 
@@ -231,8 +226,7 @@ log "Creating NesaarApp directory structure..."
 
 install -d -m 0750 \
     "${APP_DIR}" \
-    "${APP_DIR}/db_data" \
-    "${APP_DIR}/termix/data"
+    "${APP_DIR}/db_data"
 
 # -------------------------------------------------------------------
 # Docker Compose configuration
@@ -288,37 +282,6 @@ services:
       retries: 15
       start_period: 30s
 
-  Admin:
-    image: ghcr.io/realdream-lab/nesaaradmin:latest
-    container_name: NesaarAdmin
-    restart: unless-stopped
-    ports:
-      - "8080:80"
-    environment:
-      PMA_HOST: db
-      PMA_PORT: 3306
-      TZ: Asia/Tehran
-    depends_on:
-      db:
-        condition: service_healthy
-    networks:
-      - Nesaar_Network
-
-  termix:
-    image: ghcr.io/termix-ssh/termix:latest
-    container_name: NesaarTermix
-    restart: unless-stopped
-    ports:
-      - "8443:8080"
-    environment:
-      PORT: "8080"
-      TZ: Asia/Tehran
-    volumes:
-      - ${APP_DIR}/termix/data:/app/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    networks:
-      - Nesaar_Network
 
 networks:
   Nesaar_Network:
@@ -360,13 +323,14 @@ ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
 
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw allow 8080/tcp
-ufw allow 8443/tcp
+# Keep SSH publicly accessible.
+ufw allow 22/tcp
 
-# Allow SSH only from this stack's private Docker subnet.
-ufw allow from 172.30.250.0/24 to any port 22 proto tcp
+# Nesaar Web.
+ufw allow 80/tcp
+
+# Reserved for future reverse proxy / SSL.
+ufw allow 443/tcp
 
 ufw logging low
 ufw --force enable
@@ -400,13 +364,11 @@ Installation:
   Application directory : ${APP_DIR}
   Compose file          : ${COMPOSE_FILE}
 
-Service URLs:
+Service URL:
   Nesaar                : http://${SERVER_IP}/
-  phpMyAdmin            : http://${SERVER_IP}:8080/
-  Termix                : http://${SERVER_IP}:8443/
 
-Host SSH access from Termix:
-  Host                  : host.docker.internal
+SSH access:
+  Host                  : ${SERVER_IP}
   Port                  : 22
   Username              : Your Linux server username
   Authentication        : The same user's password or SSH key
@@ -423,8 +385,9 @@ License:
   Nesaar container through LICENSE_PUBLIC_KEY_B64.
 
 Firewall:
-  Public inbound TCP ports 80, 443, 8080 and 8443 are allowed.
-  SSH is accepted only from this stack's private Docker subnet.
+  Public inbound TCP ports 22, 80 and 443 are allowed.
+  SSH is publicly accessible.
+  Fail2ban is enabled to help protect SSH access.
 
   Port 443 is open, but no service is published on it until
   a reverse proxy and SSL configuration are installed.
